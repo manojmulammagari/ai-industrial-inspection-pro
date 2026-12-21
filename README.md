@@ -1,214 +1,149 @@
-# 🏭 AI Industrial Inspection — Steel Surface Defect Detection
+# AI Industrial Inspection — Steel Surface Defect Detection
 
-**End-to-end deep learning system for classifying steel surface defects into 10 categories, with ONNX Runtime inference, FastAPI backend, Streamlit UI, Docker containerization, and GitHub Actions CI.**
+Production-ready computer vision application for classifying steel surface defects into **10 defect categories** (GC10-DET), powered by **EfficientNet-B0**, **ONNX Runtime (CPU)**, and **Streamlit**.
 
-[![Python](https://img.shields.io/badge/Python-3.11-blue)](https://python.org)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-green)](https://fastapi.tiangolo.com)
-[![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-1.19-purple)](https://onnxruntime.ai)
-[![Streamlit](https://img.shields.io/badge/Streamlit-1.37-red)](https://streamlit.io)
-[![Docker](https://img.shields.io/badge/Docker-Ready-blue)](https://docker.com)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
+[![Python 3.11](https://img.shields.io/badge/Python-3.11-blue.svg)](https://www.python.org/)
+[![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-1.19-purple.svg)](https://onnxruntime.ai/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-1.37-FF4B4B.svg)](https://streamlit.io/)
+[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)](https://www.docker.com/)
 
 ---
 
-## 🎯 Project Overview
+## Overview
 
-Steel surface defect inspection system that classifies images from the **GC10-DET dataset** into 10 defect categories. Built as a production-ready MLOps pipeline: Colab (T4 GPU) for training → ONNX export for CPU inference → FastAPI backend → Streamlit frontend → Docker → Render/Streamlit Cloud deployment.
-
-**Tech Stack:** PyTorch (training only) → ONNX Runtime (inference) → FastAPI + Pydantic v2 → Streamlit → Docker → GitHub Actions CI
+- **Training & Export**: EfficientNet-B0 trained on the GC10-DET dataset (2,312 images, 10 classes) with `WeightedRandomSampler` and Focal Loss to address a 21:1 class imbalance, exported to ONNX.
+- **Standalone Inference (`src/`)**: CPU-optimized ONNX Runtime inference (`< 512 MB` RAM footprint) with ImageNet preprocessing and a three-tier Quality Control (QC) confidence gate.
+- **Interactive Dashboard (`ui/app.py`)**: Ready for one-click deployment on **Streamlit Community Cloud**, featuring Single Image inspection (with Top-3 Plotly confidence chart), Batch Inspection with CSV export, and a Model & Evaluation tab displaying test metrics and Grad-CAM / failure galleries.
+- **Containerization & CI/CD**: Non-root `Dockerfile` and GitHub Actions CI (`ruff` + `pytest` + Docker build).
 
 ---
 
-## 📊 Performance Metrics (Measured on GC10-DET Test Set)
+## Architecture
+
+```
+┌──────────────────────────────────────────────────────────┐
+│                  Streamlit App (ui/app.py)               │
+│   Single Image  │  Batch Inspection  │  Model & Eval     │
+└────────────────────────────┬─────────────────────────────┘
+                             │  @st.cache_resource
+                             ▼
+┌──────────────────────────────────────────────────────────┐
+│             Inference Engine (src/inference.py)          │
+│   PIL -> 224x224 RGB -> ImageNet Norm -> ONNX CPU        │
+└────────────────────────────┬─────────────────────────────┘
+                             │
+                             ▼
+┌──────────────────────────────────────────────────────────┐
+│           model_artifacts/best_model.onnx                │
+│                   (EfficientNet-B0)                      │
+└──────────────────────────────────────────────────────────┘
+```
+
+### Quality Control (QC) Gate
+
+| Decision | Condition (default `0.70`) | Meaning |
+|---|---|---|
+| `AUTO-PASS` | `confidence >= 0.70` | High-confidence classification |
+| `MANUAL REVIEW` | `0.35 <= confidence < 0.70` | Flagged for human inspector review |
+| `REJECT` | `confidence < 0.35` | Low-confidence / ambiguous sample |
+
+---
+
+## Model & Benchmark Metrics
+
+Evaluated on the GC10-DET test split (see `model_artifacts/metrics.json` and `colab_outputs/latency_benchmark.json`):
 
 | Metric | Value |
-|--------|-------|
-| Test Accuracy | 70.03% |
-| Test Macro F1 | 62.77% |
-| Test Weighted F1 | 68.94% |
-| Test Macro Precision | 64.33% |
-| Test Macro Recall | 64.16% |
-| Test PR-AUC (macro) | 67.04% |
-| Inference Latency (ONNX CPU p50) | 15.23 ms/image |
-| Inference Latency (ONNX CPU p95) | 22.98 ms/image |
-| Model File Size (ONNX) | 15.33 MB |
-| RAM Footprint | < 512 MB |
+|---|---|
+| Architecture | `efficientnet_b0` |
+| Input Tensor | `[1, 3, 224, 224]` (RGB, ImageNet normalized) |
+| Test Accuracy | `70.03%` |
+| Test Macro F1 | `62.77%` |
+| Test Weighted F1 | `68.94%` |
+| Test Macro Precision | `64.33%` |
+| Test Macro Recall | `64.16%` |
+| Test Macro PR-AUC | `67.04%` |
+| ONNX CPU Latency (p50 / p95) | `15.23 ms` / `22.98 ms` (2.79× faster than PyTorch CPU) |
+| ONNX Model Size | `15.33 MB` |
 
-**Class Imbalance Handled:** silk_spot (651 images) vs rolled_pit (31 images) — 21:1 ratio. WeightedRandomSampler + Focal Loss improved rolled_pit precision from 0.25 → 0.60 and recall from 0.40 → 0.60.
-
----
-
-## 🏗️ Architecture
-
-```
-┌─────────────────┐      HTTP/REST      ┌──────────────────┐
-│   Streamlit UI  │ ◄─────────────────► │   FastAPI API    │
-│   (Port 8501)   │                     │   (Port 8000)    │
-└─────────────────┘                     └────────┬─────────┘
-                                                 │
-                                                 ▼
-                                      ┌──────────────────┐
-                                      │  ONNX Runtime    │
-                                      │  (CPU Inference) │
-                                      └────────┬─────────┘
-                                               │
-                                               ▼
-                                      ┌──────────────────┐
-                                      │ best_model.onnx  │
-                                      │ (EfficientNet-B0)│
-                                      └──────────────────┘
-```
-
-**Data Flow:**
-1. User uploads image via Streamlit UI
-2. Streamlit sends image to FastAPI `/predict` endpoint
-3. FastAPI preprocesses image (resize 224×224, ImageNet normalization)
-4. ONNX Runtime runs inference on `best_model.onnx`
-5. FastAPI returns class, confidence, top-3, latency, pass/fail
-6. Streamlit displays results with QC gate (AUTO-PASS / MANUAL REVIEW / REJECT)
+**Supported Defect Classes (10):** `crescent_gap`, `crease`, `inclusion`, `oil_spot`, `punching_hole`, `rolled_pit`, `silk_spot`, `waist folding`, `water_spot`, `welding_line`.
 
 ---
 
-## 📁 Repository Structure
+## Repository Structure
 
 ```
-AI_Industrial_Inspection/
-├── api/
+.
+├── .github/workflows/ci.yml   # GitHub Actions: ruff lint, pytest, Docker build
+├── src/
 │   ├── __init__.py
-│   ├── config.py         # Pydantic v2 settings
-│   ├── schemas.py        # Request/response schemas
-│   ├── inference.py      # ONNX Runtime inference
-│   └── main.py           # FastAPI app (4 endpoints)
+│   ├── config.py              # Settings & JSON artifact loaders
+│   └── inference.py           # ONNX Runtime session, preprocessing, QC gate
 ├── ui/
-│   ├── app.py            # Streamlit dashboard
-│   └── requirements.txt
+│   └── app.py                 # Standalone Streamlit application
 ├── tests/
-│   ├── __init__.py
-│   ├── test_preprocessing.py
-│   └── test_api.py
+│   ├── test_config.py         # Config & artifact loader tests
+│   └── test_preprocessing.py  # Preprocessing, inference & QC gate tests
 ├── model_artifacts/
-│   ├── class_names.json      # 10 defect class names
-│   ├── metrics.json          # Measured test metrics
-│   └── threshold.json        # QC confidence threshold
-├── notebooks/
-│   └── AI_Industrial_Inspection_Phase1_DataEngineering.ipynb
-├── Dockerfile.api            # FastAPI container (CPU-only)
-├── Dockerfile.ui             # Streamlit container
-├── docker-compose.yml        # Multi-service orchestration
-├── requirements-api.txt      # API dependencies (minimal)
-├── .github/workflows/ci.yml  # CI: lint + test + docker build
-├── .dockerignore
-├── .env.example
-├── .gitignore
-└── README.md
+│   ├── class_names.json       # Ordered defect class labels
+│   ├── metrics.json           # Evaluation metrics
+│   └── threshold.json         # Default QC thresholds
+├── colab_outputs/             # Evaluation artifacts, Grad-CAM & failure galleries
+├── notebooks/                 # Training & data engineering notebook
+├── Dockerfile                 # Non-root Streamlit container
+├── requirements.txt           # Root dependencies (Streamlit Cloud ready)
+├── .env.example               # Environment variable template
+└── .dockerignore
 ```
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
-### Option 1: Run locally with Docker Compose
+### 1. Model Artifact
+
+Place your exported `best_model.onnx` in `model_artifacts/best_model.onnx` (model binaries are excluded from git via `.gitignore`).
+
+### 2. Run Locally
+
 ```bash
-# Clone the repo
-git clone https://github.com/manojmulammagari/ai-industrial-inspection-pro.git
-cd ai-industrial-inspection-pro
-
-# Download model from Google Drive and place in model_artifacts/
-# (best_model.onnx - 15 MB, see PROJECT_NOTES.md for link)
-
-# Start both services
-docker compose up --build
-
-# API: http://localhost:8000/docs
-# UI: http://localhost:8501
+pip install -r requirements.txt
+streamlit run ui/app.py
 ```
 
-### Option 2: Run API only
+Open `http://localhost:8501` in your browser.
+
+### 3. Run with Docker
+
 ```bash
-pip install -r requirements-api.txt
-# Place best_model.onnx in model_artifacts/
-uvicorn api.main:app --host 0.0.0.0 --port 8000
+docker build -t ai-industrial-inspection .
+docker run -p 8501:8501 -v "$(pwd)/model_artifacts:/app/model_artifacts" ai-industrial-inspection
 ```
 
-### Option 3: Run tests
+### 4. Deploy on Streamlit Community Cloud
+
+1. Push this repository to GitHub.
+2. In [share.streamlit.io](https://share.streamlit.io/), select your repo and branch (`main`).
+3. Set **Main file path** to `ui/app.py` (dependencies are automatically installed from root `requirements.txt`).
+
+---
+
+## Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `MODEL_PATH` | `model_artifacts/best_model.onnx` | Path to ONNX model file |
+| `CLASS_NAMES_PATH` | `model_artifacts/class_names.json` | Path to class label JSON |
+| `METRICS_PATH` | `model_artifacts/metrics.json` | Path to evaluation metrics JSON |
+| `CONFIDENCE_THRESHOLD` | `0.70` | Default `AUTO-PASS` confidence cutoff |
+| `MAX_BATCH_SIZE` | `20` | Maximum images per batch inspection |
+
+---
+
+## Testing & Linting
+
 ```bash
-pip install pytest httpx
-pytest tests/ -v
+pip install -r requirements.txt pytest ruff
+ruff check src/ tests/ ui/
+python -m pytest tests/ -v
 ```
-
----
-
-## 🔌 API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `GET /` | GET | Welcome message |
-| `GET /health` | GET | Liveness + model loaded check |
-| `GET /model-info` | GET | Architecture, classes, metrics |
-| `POST /predict` | POST | Single image inspection |
-| `POST /predict-batch` | POST | Multiple images (max 10) |
-| `GET /docs` | GET | Swagger UI documentation |
-
-**Example `/predict` response:**
-```json
-{
-  "predicted_class": "silk_spot",
-  "confidence": 0.9412,
-  "top_3": [
-    {"class_name": "silk_spot", "confidence": 0.9412, "rank": 1},
-    {"class_name": "water_spot", "confidence": 0.0380, "rank": 2}
-  ],
-  "latency_ms": 15.23,
-  "pass_fail": "AUTO-PASS"
-}
-```
-
----
-
-## 🎓 Resume STAR Bullets
-
-**Situation:** Built end-to-end steel surface defect inspection system using GC10-DET dataset (2,312 images, 10 classes, 21:1 class imbalance).
-
-**Task:** Create production-ready ML pipeline with CPU-friendly inference, sub-512MB RAM footprint, and measurable quality control gates.
-
-**Action:**
-- Trained EfficientNet-B0 with WeightedRandomSampler + Focal Loss on Colab T4 GPU
-- Exported to ONNX with numerical parity verification (max diff < 0.0001)
-- Built FastAPI backend with Pydantic v2 schemas, CORS, structured logging
-- Containerized with multi-stage Dockerfile, deployed via docker-compose
-- Added GitHub Actions CI (ruff lint + pytest + docker build)
-
-**Result:**
-- **Test Macro F1: 62.77%** (vs 55.04% baseline — +7.7% improvement)
-- **rolled_pit precision: 0.25 → 0.60** (rare class improvement)
-- **ONNX inference: 15.23 ms p50 / 22.98 ms p95** (2.8× faster than PyTorch CPU)
-- **Docker image runs under 512 MB RAM** — deployable on Render free tier
-
----
-
-## 🧠 Interview Q&A
-
-**Q: Why ONNX instead of PyTorch for inference?**
-A: ONNX Runtime is CPU-optimized, 2.8× faster than PyTorch on CPU (15.23 ms vs 42.45 ms p50), smaller dependency footprint, and runs under 512 MB RAM — critical for free-tier deployment.
-
-**Q: How did you handle class imbalance?**
-A: WeightedRandomSampler (square-root inverse frequency) + Focal Loss (gamma=2). Rare classes like rolled_pit (31 images) got higher sampling weight, and focal loss down-graded easy examples so the model focused on hard, rare defects.
-
-**Q: Why Macro F1 instead of Accuracy?**
-A: Dataset is severely imbalanced (silk_spot 651 vs rolled_pit 31). Accuracy of 70% could mean the model just predicts the majority class. Macro F1 treats all classes equally and reveals per-class performance.
-
-**Q: How does the QC gate work?**
-A: Three-tier confidence gate: ≥70% = AUTO-PASS, 35–70% = MANUAL REVIEW, <35% = REJECT. Configurable via environment variable.
-
-**Q: How did you verify ONNX matches PyTorch?**
-A: Numerical parity test — ran same 5 test images through both frameworks, max absolute difference was 0.00007 (well under 1e-4 threshold).
-
----
-
-## 📄 License
-
-MIT License. See [LICENSE](LICENSE) for details.
-
----
-
-**Built for AI/ML Engineer internship and new-grad applications (graduating May 2027).**
