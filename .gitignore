@@ -21,4 +21,3 @@ dist/
 build/
 *.egg-info/
 *.tmp
-PROJECT_NOTES.md
