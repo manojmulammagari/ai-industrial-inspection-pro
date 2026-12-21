@@ -1,0 +1,36 @@
+{
+  "architecture": "efficientnet_b0",
+  "num_classes": 10,
+  "class_names": [
+    "crease",
+    "crescent_gap",
+    "inclusion",
+    "oil_spot",
+    "punching_hole",
+    "rolled_pit",
+    "silk_spot",
+    "waist folding",
+    "water_spot",
+    "welding_line"
+  ],
+  "class_to_idx": {
+    "crease": 0,
+    "crescent_gap": 1,
+    "inclusion": 2,
+    "oil_spot": 3,
+    "punching_hole": 4,
+    "rolled_pit": 5,
+    "silk_spot": 6,
+    "waist folding": 7,
+    "water_spot": 8,
+    "welding_line": 9
+  },
+  "input_size": [
+    224,
+    224
+  ],
+  "input_channels": 3,
+  "onnx_file": "best_model.onnx",
+  "test_accuracy": 0.7003,
+  "test_macro_f1": 0.6277
+}
