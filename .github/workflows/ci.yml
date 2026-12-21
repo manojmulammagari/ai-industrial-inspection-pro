@@ -1,0 +1,43 @@
+# CI workflow - runs lint, tests, and Docker build on every push
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ruff
+        run: pip install ruff
+      - name: Run ruff check
+        run: ruff check api/ tests/ ui/
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          pip install -r requirements-api.txt
+          pip install pytest httpx
+      - name: Run pytest
+        run: pytest tests/ -v
+
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API Docker image
+        run: docker build -t ai-inspection-api -f Dockerfile.api .
+      - name: Build UI Docker image
+        run: docker build -t ai-inspection-ui -f Dockerfile.ui .

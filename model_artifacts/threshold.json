@@ -1,0 +1,6 @@
+{
+  "confidence_threshold": 0.70,
+  "auto_pass_threshold": 0.70,
+  "manual_review_threshold": 0.35,
+  "reject_threshold": 0.35
+}

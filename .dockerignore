@@ -1,0 +1,22 @@
+# Files and folders to ignore in Docker builds
+.git/
+.gitignore
+.github/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pth
+*.onnx
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+*.log
+*.env
+.secrets.toml
+venv/
+.venv/
+PROJECT_NOTES.md
+colab_outputs/
+model_artifacts/best_model.pth
+model_artifacts/best_model.onnx

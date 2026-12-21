@@ -1,0 +1,23 @@
+{
+  "model": "efficientnet_b0_imbalance_aware",
+  "method": "weighted_random_sampler + focal_loss",
+  "test_accuracy": 0.7003,
+  "test_macro_f1": 0.6277,
+  "test_weighted_f1": 0.6894,
+  "test_macro_precision": 0.6433,
+  "test_macro_recall": 0.6416,
+  "test_pr_auc_macro": 0.6704,
+  "num_classes": 10,
+  "class_names": [
+    "crescent_gap",
+    "crease",
+    "inclusion",
+    "oil_spot",
+    "punching_hole",
+    "rolled_pit",
+    "silk_spot",
+    "waist folding",
+    "water_spot",
+    "welding_line"
+  ]
+}
