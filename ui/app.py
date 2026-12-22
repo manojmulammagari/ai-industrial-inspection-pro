@@ -1,218 +1,275 @@
-# Streamlit UI - calls FastAPI API over HTTP
+"""Standalone Streamlit UI for Steel Surface Defect Inspection (ONNX Runtime)."""
 
-import io
-import json
-import base64
+import sys
+from io import BytesIO
 from pathlib import Path
+from typing import Any
 
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-import requests
 import streamlit as st
 from PIL import Image
 
-# Page config
+# Ensure repo root is importable regardless of working directory
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.config import CLASS_NAMES, NUM_CLASSES, load_metrics, settings
+from src.inference import (
+    load_onnx_session,
+    predict_batch,
+    predict_single,
+)
+
+STATUS_COLORS = {
+    "AUTO-PASS": "#16a34a",
+    "MANUAL REVIEW": "#d97706",
+    "REJECT": "#dc2626",
+}
+
 st.set_page_config(
     page_title="AI Industrial Inspection",
     page_icon="🏭",
     layout="wide",
 )
 
-# API URL (can be set via environment variable or secrets)
-API_URL = st.secrets.get("API_URL", "http://localhost:8000")
 
-# Sidebar - settings
-st.sidebar.title("⚙️ Settings")
-api_url = st.sidebar.text_input("API URL", value=API_URL)
-confidence_threshold = st.sidebar.slider(
-    "QC Confidence Threshold",
-    min_value=0.0,
-    max_value=1.0,
-    value=0.70,
-    step=0.05,
-    help="Confidence above this = AUTO-PASS, below half = REJECT",
-)
-
-# Mode selection
-mode = st.sidebar.radio("Inspection Mode", ["Single Image", "Batch Inspection"])
-
-# Helper functions
-def call_predict(image_file, threshold):
-    """Send single image to /predict endpoint."""
-    files = {"file": (image_file.name, image_file.getvalue(), image_file.type)}
-    params = {"return_gradcam": "false"}
-    response = requests.post(f"{api_url}/predict", files=files, params=params)
-    if response.status_code == 200:
-        return response.json()
-    else:
-        st.error(f"Prediction failed: {response.text}")
-        return None
-
-
-def call_predict_batch(files_list, threshold):
-    """Send multiple images to /predict-batch endpoint."""
-    files = [
-        ("files", (f.name, f.getvalue(), f.type)) for f in files_list
-    ]
-    response = requests.post(f"{api_url}/predict-batch", files=files)
-    if response.status_code == 200:
-        return response.json()
-    else:
-        st.error(f"Batch prediction failed: {response.text}")
-        return None
-
-
-def call_health():
-    """Check /health endpoint."""
+@st.cache_resource(show_spinner="Loading ONNX model...")
+def get_cached_session() -> tuple[Any | None, str | None]:
+    """Load and cache the ONNX Runtime session once across reruns."""
     try:
-        response = requests.get(f"{api_url}/health", timeout=5)
-        return response.json()
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
+        return load_onnx_session(settings.model_path), None
+    except FileNotFoundError as exc:
+        return None, str(exc)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return None, f"Failed to load ONNX model: {exc}"
 
 
-def call_model_info():
-    """Get /model-info endpoint."""
-    try:
-        response = requests.get(f"{api_url}/model-info", timeout=5)
-        return response.json()
-    except Exception as e:
-        return {"error": str(e)}
+def render_top3_chart(top_3: list[dict[str, Any]]) -> go.Figure:
+    """Create a horizontal bar chart of Top-3 class probabilities."""
+    ordered = list(reversed(top_3))
+    fig = go.Figure(
+        go.Bar(
+            x=[item["confidence"] * 100 for item in ordered],
+            y=[item["class_name"] for item in ordered],
+            orientation="h",
+            text=[f"{item['confidence']:.1%}" for item in ordered],
+            textposition="auto",
+            marker_color=["#94a3b8", "#64748b", "#2563eb"][-len(ordered) :],
+        )
+    )
+    fig.update_layout(
+        height=220,
+        margin={"l": 10, "r": 10, "t": 10, "b": 10},
+        xaxis={"title": "Confidence (%)", "range": [0, 100]},
+        yaxis={"title": ""},
+    )
+    return fig
 
 
-# Main title
-st.title("🏭 AI Industrial Inspection")
-st.markdown("Steel surface defect detection using EfficientNet-B0 + ONNX Runtime")
-
-# Check API health
-health = call_health()
-if health.get("status") == "healthy":
-    st.sidebar.success("✅ API Connected")
-else:
-    st.sidebar.error("❌ API Not Connected")
-    st.sidebar.info("Start the API: `uvicorn api.main:app --host 0.0.0.0 --port 8000`")
-
-# Model info
-model_info = call_model_info()
-if model_info and "num_classes" in model_info:
-    st.sidebar.info(f"**Model:** {model_info.get('architecture', 'N/A')}")
-    st.sidebar.info(f"**Classes:** {model_info.get('num_classes', 'N/A')}")
-
-# ============ SINGLE IMAGE MODE ============
-if mode == "Single Image":
-    st.header("📸 Single Image Inspection")
-
+def render_single_mode(session: Any | None, threshold: float) -> None:
+    """Render Single Image inspection view."""
+    st.subheader("Single Image Inspection")
     uploaded_file = st.file_uploader(
-        "Upload steel surface image",
-        type=["jpg", "jpeg", "png", "bmp"],
-        help="Upload an image of a steel surface for defect classification",
+        "Upload a steel surface image",
+        type=["jpg", "jpeg", "png", "bmp", "tif", "tiff"],
+        help="Supported formats: JPG, PNG, BMP, TIFF",
     )
+    if uploaded_file is None:
+        st.info("Upload an image above to run ONNX defect classification.")
+        return
 
-    if uploaded_file is not None:
-        # Display original image
-        image = Image.open(uploaded_file).convert("RGB")
-        col1, col2 = st.columns(2)
+    image = Image.open(BytesIO(uploaded_file.getvalue())).convert("RGB")
+    col1, col2 = st.columns([1, 1], gap="large")
 
-        with col1:
-            st.subheader("Original Image")
-            st.image(image, use_column_width=True)
+    with col1:
+        st.markdown("**Input Image**")
+        st.image(image, use_container_width=True)
+        st.caption(f"File: `{uploaded_file.name}` | Size: {image.size[0]}×{image.size[1]}")
 
-        # Run prediction
-        with st.spinner("Analyzing image..."):
-            result = call_predict(uploaded_file, confidence_threshold)
+    with col2:
+        if session is None:
+            st.warning(
+                f"Model file `{settings.model_path}` not found. "
+                "Place `best_model.onnx` in `model_artifacts/` to run inference."
+            )
+            return
 
-        if result:
-            with col2:
-                st.subheader("Prediction Result")
+        with st.spinner("Running ONNX inference..."):
+            result = predict_single(image, session=session, threshold=threshold)
 
-                # Prediction card
-                pred_class = result["predicted_class"]
-                confidence = result["confidence"]
-                pass_fail = result["pass_fail"]
-                latency = result["latency_ms"]
+        gate = result["pass_fail"]
+        color = STATUS_COLORS.get(gate, "#dc2626")
 
-                # Color based on pass/fail
-                if pass_fail == "AUTO-PASS":
-                    color = "green"
-                elif pass_fail == "MANUAL REVIEW":
-                    color = "orange"
-                else:
-                    color = "red"
-
-                st.markdown(f"""
-                <div style="padding: 1rem; border-radius: 0.5rem; border: 2px solid {color};">
-                    <h3 style="color: {color}; margin: 0;">{pass_fail}</h3>
-                    <p><strong>Predicted Class:</strong> {pred_class}</p>
-                    <p><strong>Confidence:</strong> {confidence:.2%}</p>
-                    <p><strong>Latency:</strong> {latency} ms</p>
+        st.markdown(
+            f"""
+            <div style="padding:1rem 1.25rem;border-radius:0.6rem;
+                        border:2px solid {color};background-color:rgba(0,0,0,0.03);">
+                <div style="font-size:0.85rem;color:{color};font-weight:700;">
+                    QC DECISION
                 </div>
-                """, unsafe_allow_html=True)
+                <h2 style="color:{color};margin:0.15rem 0 0.6rem 0;">{gate}</h2>
+                <p style="margin:0.2rem 0;">
+                    <strong>Predicted Defect:</strong>
+                    <code>{result['predicted_class']}</code>
+                </p>
+                <p style="margin:0.2rem 0;">
+                    <strong>Confidence:</strong> {result['confidence']:.2%}
+                </p>
+                <p style="margin:0.2rem 0;">
+                    <strong>CPU Latency:</strong> {result['latency_ms']} ms
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-                # Top-3 predictions
-                st.subheader("Top 3 Predictions")
-                for pred in result["top_3"]:
-                    st.progress(pred["confidence"], text=f"{pred['class_name']}: {pred['confidence']:.2%}")
+        st.markdown("**Top 3 Predictions**")
+        st.plotly_chart(
+            render_top3_chart(result["top_3"]),
+            use_container_width=True,
+        )
 
-# ============ BATCH MODE ============
-else:
-    st.header("📦 Batch Inspection")
 
+def render_batch_mode(session: Any | None, threshold: float) -> None:
+    """Render Batch Inspection view."""
+    st.subheader("Batch Inspection")
     uploaded_files = st.file_uploader(
-        "Upload multiple steel surface images",
-        type=["jpg", "jpeg", "png", "bmp"],
+        f"Upload up to {settings.max_batch_size} steel surface images",
+        type=["jpg", "jpeg", "png", "bmp", "tif", "tiff"],
         accept_multiple_files=True,
-        help="Upload multiple images for batch inspection",
+    )
+    if not uploaded_files:
+        st.info("Select multiple images to inspect them in a single batch.")
+        return
+
+    if len(uploaded_files) > settings.max_batch_size:
+        st.error(
+            f"Selected {len(uploaded_files)} images, which exceeds "
+            f"the max batch size of {settings.max_batch_size}."
+        )
+        return
+
+    st.info(f"Ready to inspect **{len(uploaded_files)}** image(s).")
+    if not st.button("Run Batch Inspection", type="primary"):
+        return
+
+    if session is None:
+        st.warning(
+            f"Model file `{settings.model_path}` not found. "
+            "Place `best_model.onnx` in `model_artifacts/` to run inference."
+        )
+        return
+
+    images = [Image.open(BytesIO(f.getvalue())).convert("RGB") for f in uploaded_files]
+    with st.spinner(f"Running ONNX inference on {len(images)} images..."):
+        results = predict_batch(images, session=session, threshold=threshold)
+
+    rows = [
+        {
+            "Filename": file.name,
+            "Predicted Class": res["predicted_class"],
+            "Confidence": round(float(res["confidence"]) * 100, 2),
+            "QC Decision": res["pass_fail"],
+            "Latency (ms)": res["latency_ms"],
+        }
+        for file, res in zip(uploaded_files, results)
+    ]
+    df = pd.DataFrame(rows)
+
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("AUTO-PASS", int((df["QC Decision"] == "AUTO-PASS").sum()))
+    col2.metric("MANUAL REVIEW", int((df["QC Decision"] == "MANUAL REVIEW").sum()))
+    col3.metric("REJECT", int((df["QC Decision"] == "REJECT").sum()))
+    col4.metric("Avg Latency", f"{df['Latency (ms)'].mean():.1f} ms")
+
+    st.dataframe(df, use_container_width=True, hide_index=True)
+    st.download_button(
+        label="Download Results CSV",
+        data=df.to_csv(index=False),
+        file_name="inspection_results.csv",
+        mime="text/csv",
     )
 
-    if uploaded_files:
-        st.info(f"Selected {len(uploaded_files)} images")
 
-        if st.button("Run Batch Inspection"):
-            with st.spinner(f"Processing {len(uploaded_files)} images..."):
-                result = call_predict_batch(uploaded_files, confidence_threshold)
+def render_evaluation_mode(metrics: dict[str, Any]) -> None:
+    """Render model metrics and saved Colab evaluation visuals."""
+    st.subheader("Model & Evaluation Summary")
 
-            if result:
-                st.success(f"Processed {result['total_count']} images")
+    if metrics:
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Test Accuracy", f"{metrics.get('test_accuracy', 0):.2%}")
+        c2.metric("Macro F1", f"{metrics.get('test_macro_f1', 0):.2%}")
+        c3.metric("Weighted F1", f"{metrics.get('test_weighted_f1', 0):.2%}")
+        c4.metric("Macro PR-AUC", f"{metrics.get('test_pr_auc_macro', 0):.2%}")
 
-                # Results table
-                rows = []
-                for item in result["results"]:
-                    rows.append({
-                        "Filename": item["filename"],
-                        "Predicted Class": item["predicted_class"],
-                        "Confidence": f"{item['confidence']:.2%}",
-                        "Pass/Fail": item["pass_fail"],
-                    })
+    st.markdown("**Supported Defect Classes (10)**")
+    st.write(", ".join(f"`{name}`" for name in CLASS_NAMES))
 
-                df = pd.DataFrame(rows)
-                st.dataframe(df, use_container_width=True)
+    gradcam_path = PROJECT_ROOT / "colab_outputs" / "gradcam_samples.png"
+    gallery_path = PROJECT_ROOT / "colab_outputs" / "failure_case_gallery.png"
 
-                # Download CSV
-                csv = df.to_csv(index=False)
-                st.download_button(
-                    label="📥 Download Results CSV",
-                    data=csv,
-                    file_name="inspection_results.csv",
-                    mime="text/csv",
-                )
+    if gradcam_path.exists():
+        st.markdown("**Grad-CAM Explainability Samples**")
+        st.image(str(gradcam_path), use_container_width=True)
+    if gallery_path.exists():
+        st.markdown("**Test Set Failure Case Gallery**")
+        st.image(str(gallery_path), use_container_width=True)
 
-                # Summary stats
-                col1, col2, col3 = st.columns(3)
-                auto_pass = sum(1 for r in result["results"] if r["pass_fail"] == "AUTO-PASS")
-                manual = sum(1 for r in result["results"] if r["pass_fail"] == "MANUAL REVIEW")
-                reject = sum(1 for r in result["results"] if r["pass_fail"] == "REJECT")
 
-                with col1:
-                    st.metric("AUTO-PASS", auto_pass)
-                with col2:
-                    st.metric("MANUAL REVIEW", manual)
-                with col3:
-                    st.metric("REJECT", reject)
+def main() -> None:
+    """Streamlit application entrypoint."""
+    session, model_error = get_cached_session()
+    metrics = load_metrics()
 
-# ============ FOOTER ============
-st.markdown("---")
-st.markdown(
-    "AI Industrial Inspection | EfficientNet-B0 + ONNX Runtime | "
-    "Macro F1: 0.6277 | Test Accuracy: 0.7003"
-)
+    # Sidebar
+    st.sidebar.title("Inspection Settings")
+    if session is not None:
+        st.sidebar.success("ONNX Model Loaded (CPU)")
+    else:
+        st.sidebar.warning("ONNX Model Not Found")
+        if model_error:
+            st.sidebar.caption(model_error)
+
+    threshold = st.sidebar.slider(
+        "QC Confidence Threshold",
+        min_value=0.0,
+        max_value=1.0,
+        value=settings.confidence_threshold,
+        step=0.05,
+        help=">= threshold: AUTO-PASS | >= half: MANUAL REVIEW | else: REJECT",
+    )
+    st.sidebar.caption(
+        f"AUTO-PASS ≥ **{threshold:.0%}** · "
+        f"MANUAL REVIEW ≥ **{threshold * 0.5:.0%}**"
+    )
+
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("**Model Info**")
+    st.sidebar.write("Architecture: `efficientnet_b0`")
+    st.sidebar.write(f"Classes: `{NUM_CLASSES}`")
+    if metrics:
+        st.sidebar.write(f"Test Accuracy: `{metrics.get('test_accuracy', 0):.2%}`")
+        st.sidebar.write(f"Macro F1: `{metrics.get('test_macro_f1', 0):.2%}`")
+
+    # Header & Tabs
+    st.title("AI Industrial Inspection")
+    st.caption(
+        "Steel surface defect classification (GC10-DET) · "
+        "EfficientNet-B0 + ONNX Runtime CPU"
+    )
+
+    tab_single, tab_batch, tab_eval = st.tabs(
+        ["Single Image", "Batch Inspection", "Model & Evaluation"]
+    )
+    with tab_single:
+        render_single_mode(session, threshold)
+    with tab_batch:
+        render_batch_mode(session, threshold)
+    with tab_eval:
+        render_evaluation_mode(metrics)
+
+
+if __name__ == "__main__":
+    main()
