@@ -1,5 +1,7 @@
 # AI Industrial Inspection — Steel Surface Defect Detection
 
+> **Live Demo:** _Add your Streamlit Community Cloud URL here after deployment (e.g., `https://your-app.streamlit.app`)_
+
 Production-ready computer vision application for classifying steel surface defects into **10 defect categories** (GC10-DET), powered by **EfficientNet-B0**, **ONNX Runtime (CPU)**, and **Streamlit**.
 
 [![Python 3.11](https://img.shields.io/badge/Python-3.11-blue.svg)](https://www.python.org/)
