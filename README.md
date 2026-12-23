@@ -87,13 +87,21 @@ Evaluated on the GC10-DET test split (see `model_artifacts/metrics.json` and `co
 │   ├── test_config.py         # Config & artifact loader tests
 │   └── test_preprocessing.py  # Preprocessing, inference & QC gate tests
 ├── model_artifacts/
+│   ├── best_model.onnx        # Exported EfficientNet-B0 ONNX model
 │   ├── class_names.json       # Ordered defect class labels
 │   ├── metrics.json           # Evaluation metrics
 │   └── threshold.json         # Default QC thresholds
-├── colab_outputs/             # Evaluation artifacts, Grad-CAM & failure galleries
+├── assets/
+│   └── samples/               # 6 bundled sample images for one-click testing
+├── colab_outputs/             # Grad-CAM, failure gallery & latency benchmark
 ├── notebooks/                 # Training & data engineering notebook
+├── tests/
+│   ├── test_config.py         # Config & artifact loader tests
+│   ├── test_preprocessing.py  # Preprocessing, inference & QC gate tests
+│   └── test_ui_helpers.py     # UI helper & safe image loading tests
 ├── Dockerfile                 # Non-root Streamlit container
 ├── requirements.txt           # Root dependencies (Streamlit Cloud ready)
+├── .gitattributes             # Marks notebooks as vendored
 ├── .env.example               # Environment variable template
 └── .dockerignore
 ```
@@ -104,7 +112,7 @@ Evaluated on the GC10-DET test split (see `model_artifacts/metrics.json` and `co
 
 ### 1. Model Artifact
 
-Place your exported `best_model.onnx` in `model_artifacts/best_model.onnx` (model binaries are excluded from git via `.gitignore`).
+`model_artifacts/best_model.onnx` is included in this repository so Streamlit Community Cloud works out of the box. Replace it anytime to deploy a retrained model.
 
 ### 2. Run Locally
 
