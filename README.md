@@ -1,13 +1,22 @@
 # AI Industrial Inspection — Steel Surface Defect Detection
 
-> **Live Demo:** _Add your Streamlit Community Cloud URL here after deployment (e.g., `https://your-app.streamlit.app`)_
+> **🚀 Live Demo:** [ai-industrial-inspection-pro-hyxn5qngbhsjcrmcgrqryv.streamlit.app](https://ai-industrial-inspection-pro-hyxn5qngbhsjcrmcgrqryv.streamlit.app/)
 
 Production-ready computer vision application for classifying steel surface defects into **10 defect categories** (GC10-DET), powered by **EfficientNet-B0**, **ONNX Runtime (CPU)**, and **Streamlit**.
 
+[![Live App](https://img.shields.io/badge/Streamlit-Live%20Demo-FF4B4B.svg)](https://ai-industrial-inspection-pro-hyxn5qngbhsjcrmcgrqryv.streamlit.app/)
 [![Python 3.11](https://img.shields.io/badge/Python-3.11-blue.svg)](https://www.python.org/)
 [![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-1.19-purple.svg)](https://onnxruntime.ai/)
-[![Streamlit](https://img.shields.io/badge/Streamlit-1.37-FF4B4B.svg)](https://streamlit.io/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)](https://www.docker.com/)
+
+---
+
+## Key Features
+
+- **Single Image Inspection**: Upload any steel surface image — or pick from **6 bundled sample images** in `assets/samples/` — to get the predicted defect class, plain-English industrial description, Top-3 Plotly confidence chart, and a confidence-based QC triage decision.
+- **Batch Inspection**: Upload up to 20 images at once with per-file error handling (corrupt files are skipped without crashing the batch), summary metric cards, a Plotly QC distribution chart, and one-click CSV export.
+- **Model & Evaluation Dashboard**: View verified test metrics, a PyTorch CPU vs ONNX Runtime CPU latency comparison chart, Grad-CAM explainability samples, a failure case gallery, and a concise **Model Card & Known Limitations** panel.
+- **Lightweight CPU Deployment**: Pure ONNX Runtime CPU inference (`15.33 MB` model, no PyTorch or FastAPI required at runtime) with GitHub Actions CI (`ruff` + `pytest` + Docker build).
 
 ---
 
